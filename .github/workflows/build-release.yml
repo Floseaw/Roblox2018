@@ -1,0 +1,72 @@
+name: Build Roblox 2016 client
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for example v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - name: Checkout build kit
+        uses: actions/checkout@v4
+
+      - name: Install MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Clone upstream source
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/SANS3R66/roblox-2016-source-code source
+          if (-not (Test-Path "source/Client_2016.sln")) {
+            throw "Client_2016.sln was not found."
+          }
+
+      - name: Build Release Win32
+        shell: pwsh
+        run: |
+          msbuild "source/Client_2016.sln" /m /p:Configuration=Release /p:Platform=Win32 /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) {
+            throw "MSBuild failed with exit code $LASTEXITCODE. Check missing legacy toolsets/dependencies in the log."
+          }
+
+      - name: Package client
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path source -Filter RobloxPlayerBeta.exe -File -Recurse | Select-Object -First 1
+          if (-not $exe) {
+            throw "Build finished but RobloxPlayerBeta.exe was not found. No release will be published."
+          }
+          New-Item -ItemType Directory -Force -Path package/Client | Out-Null
+          Copy-Item -Path (Join-Path $exe.Directory.FullName '*') -Destination package/Client -Recurse -Force
+          Copy-Item README.md, BUILD_TUTORIAL.md -Destination package
+          @"
+          Build information
+          Configuration: Release
+          Platform: Win32
+          Source: https://github.com/SANS3R66/roblox-2016-source-code
+          "@ | Set-Content package/BUILD_INFO.txt
+          Compress-Archive -Path package/* -DestinationPath Roblox2016-Windows-x86.zip -Force
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: Roblox 2016 Client ${{ inputs.tag }}
+          body: |
+            Windows x86 client build from the public upstream source.
+
+            Includes the client output and Russian build documentation.
+            This is an unofficial community build, not affiliated with Roblox Corporation.
+          files: Roblox2016-Windows-x86.zip
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
